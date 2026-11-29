@@ -1,0 +1,38 @@
+# Copy this file to config.yaml and edit.
+
+# YouTube channel IDs to watch (start with "UC..."). Find one: open the channel ->
+# About -> Share -> Copy channel ID.
+channels:
+  - UCxxxxxxxxxxxxxxxxxxxxxx
+
+check_every_minutes: 60          # how often `watch` looks for new videos
+only_videos_newer_than_days: 3   # ignore old uploads
+min_source_minutes: 5            # skip Shorts / tiny videos as sources
+
+clips_per_video: 3
+clip_min_seconds: 20
+clip_max_seconds: 59
+layout: crop                     # crop = centre 9:16 crop | blur = full frame on blurred bg
+
+whisper_model: small             # tiny / base / small / medium (bigger = better + slower)
+keep_source_videos: false
+
+# Any OpenAI-compatible LLM works: Groq (free tier), OpenAI, Gemini, OpenRouter, local Ollama.
+llm:
+  base_url: https://api.groq.com/openai/v1
+  model: openai/gpt-oss-120b     # check your provider's current model list
+  api_key_env: LLM_API_KEY       # name of the variable in .env
+
+credit_template: "Clip from \"{title}\" by {channel}\nFull video: {url}"
+
+youtube:
+  client_secret: client_secret.json
+  token_file: token.json
+  privacy: public                # public / unlisted / private
+  category_id: 22                # 22 = People & Blogs, 28 = Science & Tech, 27 = Education
+  tags: [shorts, podcast, clips]
+  max_uploads_per_day: 5         # API quota allows ~6 uploads/day on the free tier
+  uploads_per_run: 1             # spreads posts out across the day
+
+paths:
+  work_dir: data

@@ -1,0 +1,11 @@
+gradio>=6
+yt-dlp
+faster-whisper
+numpy
+openai
+feedparser
+google-api-python-client
+google-auth-oauthlib
+google-auth-httplib2
+pyyaml
+python-dotenv
