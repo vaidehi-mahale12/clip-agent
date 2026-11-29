@@ -55,7 +55,7 @@ def process_video(url, cfg, db):
         segments = json.loads(cache.read_text(encoding="utf-8"))
         log.info("Using saved transcript (%d segments)", len(segments))
     else:
-        segments = transcriber.transcribe(src, cfg.get("whisper_model", "small"))
+        segments = transcriber.transcribe(src, cfg.get("whisper_model", "small"), cfg.get("transcribe"))
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(segments), encoding="utf-8")
     clips = highlighter.find_highlights(

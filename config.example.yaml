@@ -14,7 +14,14 @@ clip_min_seconds: 20
 clip_max_seconds: 59
 layout: crop                     # crop = centre 9:16 crop | blur = full frame on blurred bg
 
-whisper_model: small             # tiny / base / small / medium (bigger = better + slower)
+whisper_model: small             # tiny / base / small / medium (only used for local transcription)
+
+# Transcription: "groq" = fast cloud Whisper (uses your Groq key), "local" = on this computer.
+transcribe:
+  engine: groq
+  model: whisper-large-v3-turbo
+  base_url: https://api.groq.com/openai/v1
+  api_key_env: LLM_API_KEY
 keep_source_videos: false
 
 # Any OpenAI-compatible LLM works: Groq (free tier), OpenAI, Gemini, OpenRouter, local Ollama.

@@ -11,7 +11,7 @@ pinned: false
 
 # CLIP//AGENT 🎬 → 📱
 
-An AI agent that turns long videos into vertical, captioned Shorts — and can post them to YouTube automatically.
+An AI agent that turns long videos into vertical, captioned Shorts — and can post them to YouTube: each user signs in with Google and posts to their own channel.
 
 Web UI (cyberpunk themed, with a live step tracker) **or** a fully automatic background mode that watches YouTube channels.
 
@@ -23,7 +23,7 @@ Think of it as a factory line — each worker does one job and hands it on:
  Video (upload, YouTube link, or new upload on a watched channel)
         │
  1. fetcher.py      download it                       (yt-dlp)
- 2. transcriber.py  speech → text + word timings       (faster-whisper, runs locally)
+ 2. transcriber.py  speech → text + word timings       (Groq Whisper, or faster-whisper locally)
  3. highlighter.py  LLM reads transcript, picks viral 20–59s moments
  4. editor.py       cut → 9:16 vertical → karaoke captions   (ffmpeg)
  5. uploader.py     post as a Short                    (YouTube Data API)
@@ -66,6 +66,10 @@ See [DEPLOY.md](DEPLOY.md). Hosted mode runs with `DEMO_MODE=1` (no posting) and
 | `LLM_API_KEY` | **required** – Groq/OpenAI-compatible API key |
 | `APP_USERNAME`, `APP_PASSWORD` | optional login in front of the web UI |
 | `DEMO_MODE=1` | hide the "Post to YouTube" panel |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google **Web** OAuth client: enables "Sign in with Google" so each user posts to their own channel |
+| `YOUTUBE_API_KEY` | plain Google API key for the **Trending** tab (1 quota unit per country) |
+| `TRANSCRIBE_ENGINE` | `groq` (fast, default) or `local` |
+| `PUBLIC_URL` | the app's public address, e.g. `https://you-clip-agent.hf.space` (default `http://127.0.0.1:7860`) |
 | `WHISPER_MODEL` | `tiny` / `base` / `small` / `medium` |
 | `MAX_VIDEO_MINUTES` | max upload length (default 60) |
 | `LLM_MODEL`, `LLM_BASE_URL` | override the LLM in config |

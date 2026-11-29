@@ -22,10 +22,11 @@ import gradio as gr
 import yaml
 from dotenv import load_dotenv
 
-from clipper import editor, fetcher, highlighter, transcriber
+from clipper import editor, fetcher, highlighter, transcriber, trending
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
+from clipper import google_auth  # noqa: E402  (needs env loaded first)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 MAX_SLOTS = 5
@@ -191,6 +192,35 @@ body, gradio-app {
 .stat b { font-size: 26px; font-weight: 500; color: #b69cff; }
 .stat span { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #e4e4e7; }
 
+.acct { display: flex; gap: 12px; align-items: center; font-size: 13.5px; color: #c4c4cc; padding: 6px 2px; flex-wrap: wrap; }
+.acct b { color: #b69cff; }
+.acct a { color: #b69cff; }
+.acct a.gbtn { background: #fff; color: #1f1f1f !important; font-weight: 600; padding: 8px 14px; border-radius: 6px;
+               text-decoration: none; }
+#main-tabs > div > button[role="tab"], #main-tabs button[role="tab"] { font-size: 15px; font-weight: 600; }
+.tr-intro { color: #a1a1aa; font-size: 14px; margin: 6px 2px 2px; }
+.tr-empty { color: #a1a1aa; padding: 28px; border: 1px dashed #2a2140; border-radius: 6px; text-align: center; }
+.tr-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin: 4px 0 16px; }
+.tr-head .stats { margin: 0; }
+.kw { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.kw-l { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #6b5f8a; margin-right: 4px; }
+.chip { font-size: 12.5px; color: #d8ccff; border: 1px solid #3b2a66; background: #140f22; padding: 4px 10px; border-radius: 999px; }
+.tr-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+@media (max-width: 1100px) { .tr-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 700px) { .tr-grid { grid-template-columns: repeat(1, 1fr); } }
+.tr-card { display: block; border: 1px solid #2a2140; background: rgba(10,8,18,.85); border-radius: 6px; overflow: hidden;
+           text-decoration: none !important; transition: border-color .2s, transform .2s; }
+.tr-card:hover { border-color: #8b5cf6; transform: translateY(-2px); }
+.tr-thumb { aspect-ratio: 16/9; background: #140f22 center/cover no-repeat; position: relative; }
+.tr-thumb .rank { position: absolute; top: 8px; left: 8px; font: 600 12px 'JetBrains Mono', monospace; color: #fff;
+                  background: #6d28d9; padding: 2px 7px; border-radius: 4px; }
+.tr-thumb .len { position: absolute; bottom: 8px; right: 8px; font: 500 11.5px 'JetBrains Mono', monospace; color: #fff;
+                 background: rgba(0,0,0,.75); padding: 2px 6px; border-radius: 4px; }
+.tr-body { padding: 10px 12px 12px; }
+.tr-title { color: #f4f4f5; font-size: 13.5px; font-weight: 600; line-height: 1.35; display: -webkit-box;
+            -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 6px; }
+.tr-meta { color: #8b8798; font-size: 12px; margin-top: 2px; }
+.tr-meta b { color: #b69cff; font-weight: 600; }
 #go-btn { font-weight: 600; box-shadow: 0 10px 30px -10px rgba(124,58,237,.9); }
 #log textarea { font-family: 'JetBrains Mono', monospace !important; font-size: 12.5px !important;
                 color: #d4d4d8 !important; line-height: 1.7 !important; }
@@ -201,7 +231,7 @@ HEAD = ""
 
 
 # ---------- main job ----------
-def make_clips(file_path, url, n, min_s, max_s, layout, model_size):
+def make_clips(file_path, url, n, min_s, max_s, layout, model_size, engine):
     log = []
     state = {"transcript": "", "tfiles": None, "md": "", "videos": [], "cfiles": None, "clips": [],
              "step": 0, "failed": False, "lines": 0}
@@ -274,9 +304,11 @@ def make_clips(file_path, url, n, min_s, max_s, layout, model_size):
 
         # 2. transcribe
         state["step"] = 1
-        say(f"→ Transcribing {mmss(dur)} of audio with Whisper '{model_size}' (the slow step)...")
+        fast = engine.startswith("Groq")
+        say(f"→ Transcribing {mmss(dur)} of audio " + ("with Groq Whisper (fast)..." if fast
+            else f"locally with Whisper '{model_size}' (slow on CPU)..."))
         yield emit()
-        segments = transcriber.transcribe(src, model_size)
+        segments = transcriber.transcribe(src, model_size, {**(CFG.get("transcribe") or {}), "engine": "groq" if fast else "local"})
         state["transcript"], state["tfiles"] = save_transcript(segments, job)
         state["lines"] = len(segments)
         say(f"✓ Transcript ready ({len(segments)} lines). See the Transcript tab.")
@@ -324,7 +356,23 @@ def make_clips(file_path, url, n, min_s, max_s, layout, model_size):
         yield emit()
 
 
-def post_clip(choice, clips):
+def account_html(request: gr.Request):
+    """Shows who the clip will be posted for, with sign in / sign out links."""
+    if google_auth.enabled():
+        sid = google_auth.sid_from_cookie_header(request.headers.get("cookie") if request else None)
+        user = google_auth.user_for(sid)
+        if user:
+            return (f'<div class="acct">Posting to <b>{user["channel"]}</b>'
+                    f'<a href="/logout" target="_top">Sign out</a></div>')
+        return ('<div class="acct"><a class="gbtn" href="/login" target="_top">Sign in with Google</a>'
+                '<span>to post to your own YouTube channel. Sign in <b>before</b> generating clips, '
+                'because signing in reloads the page.</span></div>')
+    if (ROOT / CFG["youtube"]["token_file"]).exists():
+        return '<div class="acct">Posting to the channel saved on this computer</div>'
+    return '<div class="acct">YouTube posting is not set up on this server</div>'
+
+
+def post_clip(choice, clips, request: gr.Request):
     if DEMO:
         return "Posting is turned off in this demo."
     if not choice or not clips:
@@ -332,17 +380,38 @@ def post_clip(choice, clips):
     idx = int(choice.split(".", 1)[0]) - 1
     clip = clips[idx]
     try:
-        from clipper import uploader  # imported here so the demo doesn't need Google libs set up
+        from googleapiclient.discovery import build
+
+        from clipper import uploader
 
         yt = CFG["youtube"]
-        service = uploader.get_service(ROOT / yt["client_secret"], ROOT / yt["token_file"], interactive=False)
+        if google_auth.enabled():
+            sid = google_auth.sid_from_cookie_header(request.headers.get("cookie") if request else None)
+            creds = google_auth.credentials_for(sid)
+            if not creds:
+                return "Sign in with Google first (button above)."
+            service = build("youtube", "v3", credentials=creds)
+        else:
+            service = uploader.get_service(ROOT / yt["client_secret"], ROOT / yt["token_file"], interactive=False)
         vid = uploader.upload(
             service, Path(clip["path"]), clip["title"], clip.get("description", ""),
             yt.get("tags", []), str(yt.get("category_id", "22")), yt.get("privacy", "public"),
         )
-        return f"✓ Posted: https://youtube.com/shorts/{vid}"
+        return (f"✓ Posted: https://youtube.com/shorts/{vid}  \n"
+                "It may show as private until the app passes Google's YouTube API audit.")
     except Exception as ex:
         return f"✗ Upload failed: {str(ex)[:300]}"
+
+
+def show_trending(region, category, long_only):
+    try:
+        vids = trending.get_trending(region, category, long_only, limit=10)
+        return trending.render(vids, region)
+    except RuntimeError as ex:
+        return f'<div class="tr-empty">{ex}</div>'
+    except Exception as ex:
+        logging.exception("trending failed")
+        return f'<div class="tr-empty">Could not load trending videos right now ({str(ex)[:120]}).</div>'
 
 
 # ---------- layout ----------
@@ -355,57 +424,87 @@ with gr.Blocks(title="Mama's Clipping Agent") as demo:
         "<p>Upload a video or paste a YouTube link. The agent transcribes it, finds the strongest "
         "moments, and renders vertical clips with captions.</p></div>"
     )
-    steps_html = gr.HTML(stepper(-1))
-    with gr.Row():
-        with gr.Column(scale=1):
-            with gr.Tab("Upload video"):
-                file_in = gr.File(label="Video file (mp4, mov, mkv...)", file_types=["video"], type="filepath")
-            with gr.Tab("YouTube link"):
-                url_in = gr.Textbox(label="YouTube URL", placeholder="https://www.youtube.com/watch?v=...")
-            with gr.Accordion("Settings", open=False):
-                n_in = gr.Slider(1, MAX_SLOTS, value=min(CFG.get("clips_per_video", 3), MAX_SLOTS), step=1,
-                                 label="Number of clips")
-                min_in = gr.Slider(10, 60, value=CFG.get("clip_min_seconds", 20), step=1, label="Min length (sec)")
-                max_in = gr.Slider(15, 180, value=CFG.get("clip_max_seconds", 59), step=1, label="Max length (sec)")
-                layout_in = gr.Radio(["crop", "blur"], value=CFG.get("layout", "crop"), label="Layout",
-                                     info="crop = zoom on the centre · blur = full frame on blurred background")
-                model_in = gr.Dropdown(["tiny", "base", "small", "medium"],
-                                       value=CFG.get("whisper_model", "small"), label="Whisper model",
-                                       info="bigger = more accurate but slower")
-            go = gr.Button("Generate clips", variant="primary", size="lg", elem_id="go-btn")
-            log_box = gr.Textbox(label="Log", lines=10, interactive=False, elem_id="log")
+    with gr.Tabs(elem_id="main-tabs"):
+        with gr.Tab("Create clips"):
+            steps_html = gr.HTML(stepper(-1))
+            with gr.Row():
+                with gr.Column(scale=1):
+                    with gr.Tab("Upload video"):
+                        file_in = gr.File(label="Video file (mp4, mov, mkv...)", file_types=["video"], type="filepath")
+                    with gr.Tab("YouTube link"):
+                        url_in = gr.Textbox(label="YouTube URL", placeholder="https://www.youtube.com/watch?v=...")
+                    with gr.Accordion("Settings", open=False):
+                        n_in = gr.Slider(1, MAX_SLOTS, value=min(CFG.get("clips_per_video", 3), MAX_SLOTS), step=1,
+                                         label="Number of clips")
+                        min_in = gr.Slider(10, 60, value=CFG.get("clip_min_seconds", 20), step=1, label="Min length (sec)")
+                        max_in = gr.Slider(15, 180, value=CFG.get("clip_max_seconds", 59), step=1, label="Max length (sec)")
+                        layout_in = gr.Radio(["crop", "blur"], value=CFG.get("layout", "crop"), label="Layout",
+                                             info="crop = zoom on the centre · blur = full frame on blurred background")
+                        engine_in = gr.Radio(["Groq (fast, cloud)", "Local (slow, offline)"], value="Groq (fast, cloud)",
+                                             label="Transcription",
+                                             info="Groq sends the audio to Groq's Whisper. Falls back to local if it fails.")
+                        model_in = gr.Dropdown(["tiny", "base", "small", "medium"],
+                                               value=CFG.get("whisper_model", "small"), label="Local Whisper model",
+                                               info="bigger = more accurate but slower")
+                    go = gr.Button("Generate clips", variant="primary", size="lg", elem_id="go-btn")
+                    log_box = gr.Textbox(label="Log", lines=10, interactive=False, elem_id="log")
 
-        with gr.Column(scale=2):
-            with gr.Tab("Clips"):
-                clips_md = gr.Markdown()
-                with gr.Row():
-                    videos = [gr.Video(label=f"Clip {i + 1}", visible=False, height=480) for i in range(MAX_SLOTS)]
-                clip_files = gr.File(label="Download clips", file_count="multiple", interactive=False)
-                with gr.Group(visible=not DEMO):
-                    gr.Markdown("**Post to YouTube Shorts**")
-                    pick = gr.Dropdown(label="Clip to post", choices=[])
-                    post_btn = gr.Button("Post selected clip")
-                    post_out = gr.Markdown()
-            with gr.Tab("Transcript"):
-                transcript_box = gr.Textbox(label="Transcript", lines=22, interactive=False)
-                transcript_files = gr.File(label="Download transcript (.txt / .srt)", file_count="multiple",
-                                           interactive=False)
+                with gr.Column(scale=2):
+                    with gr.Tab("Clips"):
+                        clips_md = gr.Markdown()
+                        with gr.Row():
+                            videos = [gr.Video(label=f"Clip {i + 1}", visible=False, height=480) for i in range(MAX_SLOTS)]
+                        clip_files = gr.File(label="Download clips", file_count="multiple", interactive=False)
+                        with gr.Group(visible=not DEMO):
+                            gr.Markdown("**Post to YouTube Shorts**")
+                            acct = gr.HTML()
+                            pick = gr.Dropdown(label="Clip to post", choices=[])
+                            post_btn = gr.Button("Post selected clip")
+                            post_out = gr.Markdown()
+                    with gr.Tab("Transcript"):
+                        transcript_box = gr.Textbox(label="Transcript", lines=22, interactive=False)
+                        transcript_files = gr.File(label="Download transcript (.txt / .srt)", file_count="multiple",
+                                                   interactive=False)
+
+        with gr.Tab("Trending") as trend_tab:
+            gr.HTML('<div class="tr-intro">What is popular on YouTube right now. Use it for ideas: topics, '
+                    'titles, lengths and formats that are working. Don\'t re-upload other people\'s videos.</div>')
+            with gr.Row(equal_height=True):
+                tr_region = gr.Dropdown(list(trending.REGIONS), value="India", label="Country", scale=2)
+                tr_cat = gr.Dropdown(list(trending.CATEGORIES), value="All", label="Category", scale=2)
+                tr_long = gr.Checkbox(value=False, label="Long videos only (5+ min)", scale=1)
+                tr_btn = gr.Button("Refresh", variant="primary", scale=1)
+            tr_out = gr.HTML('<div class="tr-empty">Loading...</div>')
 
     clips_state = gr.State([])
 
     go.click(
         make_clips,
-        inputs=[file_in, url_in, n_in, min_in, max_in, layout_in, model_in],
+        inputs=[file_in, url_in, n_in, min_in, max_in, layout_in, model_in, engine_in],
         outputs=[steps_html, log_box, transcript_box, transcript_files, clips_md, *videos, clip_files, clips_state, pick],
     )
+    tr_inputs = [tr_region, tr_cat, tr_long]
+    for ev in (tr_btn.click, trend_tab.select, tr_region.change, tr_cat.change, tr_long.change):
+        ev(show_trending, inputs=tr_inputs, outputs=tr_out, concurrency_limit=5)  # don't wait behind clip jobs
     if not DEMO:
         post_btn.click(post_clip, inputs=[pick, clips_state], outputs=post_out)
+        demo.load(account_html, inputs=None, outputs=acct, concurrency_limit=None)
 
 
 if __name__ == "__main__":
+    import uvicorn
+    from fastapi import FastAPI
+
     user, pw = os.environ.get("APP_USERNAME"), os.environ.get("APP_PASSWORD")
-    demo.queue(default_concurrency_limit=1).launch(
+    server = FastAPI()
+    google_auth.add_routes(server)  # /login, /oauth2callback, /logout
+    demo.queue(default_concurrency_limit=1)
+    server = gr.mount_gradio_app(
+        server, demo, path="/",
         auth=(user, pw) if user and pw else None,
         theme=THEME, css=CSS, head=HEAD, js=FORCE_DARK,
         allowed_paths=[str(ROOT / "data")],
     )
+    on_hf = bool(os.environ.get("SPACE_ID"))
+    print(f"* Open {google_auth.PUBLIC_URL if not on_hf else 'your Space URL'}")
+    uvicorn.run(server, host="0.0.0.0" if on_hf else "127.0.0.1", port=7860)
